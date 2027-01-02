@@ -1,3 +1,4 @@
+import json
 import logging
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -6,7 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Request, Response
 from openai import APIStatusError, AuthenticationError, RateLimitError
-import logging
 
 from app.main import (
     GROQ_SCHEMA_KEYS,
@@ -14,8 +14,10 @@ from app.main import (
     MAX_COMPLETION_TOKENS,
     LearningAssistantResponse,
     LearningAssistantRequest,
+    ResumeAssessment,
     app,
     get_groq_client,
+    get_optional_groq_client,
     _log_provider_error,
 )
 
@@ -105,6 +107,7 @@ class FakeOpenAIClient:
 def clear_dependency_overrides(monkeypatch):
     app.dependency_overrides.clear()
     monkeypatch.setenv("GROQ_API_KEY", "test-key-not-a-real-secret")
+    app.dependency_overrides[get_optional_groq_client] = lambda: None
     yield
     app.dependency_overrides.clear()
 
@@ -364,6 +367,307 @@ def test_rejects_invalid_profile_values_before_calling_openai():
     assert response.status_code == 422
 
 
+def test_resume_intelligence_extracts_text_from_pdf(monkeypatch):
+    class FakePdfReader:
+        def __init__(self, _file):
+            self.pages = [
+                SimpleNamespace(
+                    extract_text=lambda: (
+                        "Education\nBachelor of Science\nExperience\n"
+                        "Data Analyst\nProjects\nPython SQL project"
+                    )
+                )
+            ]
+
+    monkeypatch.setattr("app.main.PdfReader", FakePdfReader)
+
+    response = client.post(
+        "/api/resume/intelligence",
+        files={"resume": ("candidate.pdf", b"pdf fixture bytes", "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert "Python" in result["skills"]
+    assert "SQL" in result["skills"]
+    assert result["education"]
+    assert result["experience"]
+    assert result["projects"]
+
+
+def resume_text():
+    return (
+        "Education\nBachelor of Technology, Computer Science\n"
+        "Experience\nSoftware Engineering Intern\n"
+        "Projects\nBuilt a React dashboard with Python and SQL\n"
+        "Skills: JavaScript, Git, Machine Learning"
+    )
+
+
+def valid_resume_assessment():
+    return ResumeAssessment.model_validate(
+        {
+            "quality_score": 74,
+            "score_explanation": "Relevant projects and skills are present, but outcomes need clearer evidence.",
+            "readability_assessment": "The extracted text has readable section labels.",
+            "limitations": ["Visual layout was not assessed."],
+            "strengths": [
+                {
+                    "title": "Relevant project experience",
+                    "detail": "The resume describes a React project.",
+                    "priority": "high",
+                }
+            ],
+            "improvements": [
+                {
+                    "title": "Add verified project outcomes",
+                    "detail": "Add a real metric where available.",
+                    "priority": "high",
+                }
+            ],
+            "bullet_rewrites": [
+                {
+                    "original": "Built a React dashboard with Python and SQL",
+                    "suggested": "Built [specific dashboard feature] using React, Python, and SQL, resulting in [verified outcome].",
+                    "note": "Replace bracketed content with facts you can verify.",
+                }
+            ],
+            "learning_recommendations": [
+                {
+                    "skill": "JavaScript",
+                    "priority": "high",
+                    "why_it_matters": "It is a core skill in this career map.",
+                    "suggested_action": "Build a small interactive page.",
+                }
+            ],
+            "next_steps": ["Add a verified result to one project bullet."],
+        }
+    )
+
+
+def test_resume_assessment_fallback_is_actionable_and_uses_profile_skill_gaps():
+    response = client.post(
+        "/api/resume/intelligence",
+        data={
+            "student_context": json.dumps(
+                {
+                    "career_goal": "Web Developer",
+                    "experience_level": "Beginner",
+                    "existing_skills": ["Python"],
+                    "skill_gaps": [
+                        {
+                            "skill": "JavaScript",
+                            "status": "missing",
+                            "priority": "high",
+                            "why": "It adds behavior to web applications.",
+                        }
+                    ],
+                }
+            )
+        },
+        files={"resume": ("resume.txt", resume_text(), "text/plain")},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysis_source"] == "local_fallback"
+    assert 0 <= result["assessment"]["quality_score"] <= 100
+    assert result["assessment"]["strengths"]
+    assert result["assessment"]["improvements"]
+    assert result["assessment"]["bullet_rewrites"][0]["original"]
+    assert "[verified outcome" in result["assessment"]["bullet_rewrites"][0]["suggested"]
+    assert result["assessment"]["learning_recommendations"][0]["skill"] == "JavaScript"
+    assert result["opportunities"]
+    assert all("verified" in item["verification_note"].lower() for item in result["opportunities"])
+    assert any("visual" in limitation.lower() for limitation in result["assessment"]["limitations"])
+
+
+def test_resume_uses_mocked_groq_review_and_retains_all_required_sections():
+    assessment = valid_resume_assessment()
+    message = SimpleNamespace(content=assessment.model_dump_json())
+    completion = SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason="stop")]
+    )
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=Mock(return_value=completion))
+        )
+    )
+    app.dependency_overrides[get_optional_groq_client] = lambda: fake_client
+
+    response = client.post(
+        "/api/resume/intelligence",
+        data={
+            "student_context": json.dumps(
+                {
+                    "career_goal": "Web Developer",
+                    "experience_level": "Beginner",
+                    "skill_gaps": [
+                        {
+                            "skill": "JavaScript",
+                            "status": "missing",
+                            "priority": "high",
+                            "why": "Core web skill.",
+                        }
+                    ],
+                }
+            )
+        },
+        files={"resume": ("resume.txt", resume_text(), "text/plain")},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysis_source"] == "groq"
+    assert result["assessment"]["quality_score"] == 74
+    assert result["education"]
+    assert result["experience"]
+    assert result["projects"]
+    assert result["certifications"] == []
+    assert result["opportunities"]
+    call = fake_client.chat.completions.create.call_args.kwargs
+    assert call["model"] == "openai/gpt-oss-120b"
+    assert call["response_format"]["json_schema"]["strict"] is True
+    schema = call["response_format"]["json_schema"]["schema"]
+    assert set(schema["required"]) == set(schema["properties"])
+    assert "resume_text" in json.loads(call["messages"][0]["content"])
+
+
+def post_resume_with_groq_content(content):
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(
+                create=Mock(
+                    return_value=SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                message=SimpleNamespace(content=content),
+                                finish_reason="stop",
+                            )
+                        ]
+                    )
+                )
+            )
+        )
+    )
+    app.dependency_overrides[get_optional_groq_client] = lambda: fake_client
+    response = client.post(
+        "/api/resume/intelligence",
+        files={"resume": ("resume.txt", resume_text(), "text/plain")},
+    )
+    return response, fake_client
+
+
+def test_resume_groq_response_defaults_missing_optional_fields():
+    response, _ = post_resume_with_groq_content(json.dumps({"quality_score": 61}))
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysis_source"] == "groq"
+    assert result["assessment"]["quality_score"] == 61
+    assert result["assessment"]["strengths"] == []
+    assert result["assessment"]["improvements"] == []
+    assert result["assessment"]["bullet_rewrites"] == []
+    assert result["assessment"]["learning_recommendations"] == []
+    assert result["assessment"]["next_steps"] == []
+    assert result["assessment"]["limitations"]
+    assert result["assessment"]["score_explanation"]
+    assert result["assessment"]["readability_assessment"]
+    assert result["opportunities"]
+
+
+def test_resume_groq_missing_required_field_uses_complete_local_fallback():
+    response, _ = post_resume_with_groq_content(
+        json.dumps({"score_explanation": "A score was omitted."})
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysis_source"] == "local_fallback"
+    assert 0 <= result["assessment"]["quality_score"] <= 100
+    assert result["assessment"]["score_explanation"]
+    assert result["assessment"]["readability_assessment"]
+    assert result["assessment"]["next_steps"]
+
+
+def test_resume_groq_extracts_fenced_json_and_falls_back_on_malformed_json():
+    complete_json = valid_resume_assessment().model_dump_json()
+    fenced_response, _ = post_resume_with_groq_content(
+        f"Assessment follows:\n```json\n{complete_json}\n```"
+    )
+    malformed_response, _ = post_resume_with_groq_content(
+        '{"quality_score": 75, "strengths": [ broken json'
+    )
+
+    assert fenced_response.status_code == 200
+    assert fenced_response.json()["analysis_source"] == "groq"
+    assert fenced_response.json()["assessment"]["quality_score"] == 74
+    assert malformed_response.status_code == 200
+    assert malformed_response.json()["analysis_source"] == "local_fallback"
+    assert malformed_response.json()["assessment"]["next_steps"]
+
+
+def test_resume_falls_back_when_groq_is_unavailable_without_logging_resume_text(
+    caplog,
+):
+    sensitive_text = resume_text() + "\nPrivate token phrase"
+    provider_error = APIStatusError(
+        "provider failure",
+        response=Response(
+            503,
+            request=Request("POST", "https://api.groq.com/openai/v1/chat/completions"),
+        ),
+        body={"error": {"message": "failed on Private token phrase", "code": "unavailable"}},
+    )
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=Mock(side_effect=provider_error))
+        )
+    )
+    app.dependency_overrides[get_optional_groq_client] = lambda: fake_client
+
+    with caplog.at_level(logging.ERROR, logger="app.main"):
+        response = client.post(
+            "/api/resume/intelligence",
+            files={"resume": ("resume.txt", sensitive_text, "text/plain")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["analysis_source"] == "local_fallback"
+    assert "Private token phrase" not in caplog.text
+    assert "server-test-key" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("filename", "content_type", "content", "expected_status"),
+    [
+        ("resume.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", b"docx", 415),
+        ("empty.txt", "text/plain", b"x", 422),
+    ],
+)
+def test_resume_rejects_invalid_or_unreadable_uploads(
+    filename,
+    content_type,
+    content,
+    expected_status,
+):
+    response = client.post(
+        "/api/resume/intelligence",
+        files={"resume": (filename, content, content_type)},
+    )
+
+    assert response.status_code == expected_status
+
+
+def test_resume_rejects_uploads_over_size_limit():
+    response = client.post(
+        "/api/resume/intelligence",
+        files={"resume": ("resume.txt", b"x" * (5 * 1024 * 1024 + 1), "text/plain")},
+    )
+
+    assert response.status_code == 413
+
+
 def test_cors_allows_vite_development_origin():
     response = client.options(
         "/api/learning-assistant",
@@ -376,3 +680,193 @@ def test_cors_allows_vite_development_origin():
 
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_resume_intelligence_extracts_text_resume_skills_and_sections():
+    resume_text = (
+        "Education\nBachelor of Technology, Computer Science\n"
+        "Experience\nSoftware Engineering Intern\n"
+        "Projects\nBuilt a React dashboard with Python and SQL\n"
+        "Skills: JavaScript, Git, Machine Learning"
+    )
+
+    response = client.post(
+        "/api/resume/intelligence",
+        files={
+            "resume": (
+                "resume.txt",
+                resume_text,
+                "text/plain",
+            )
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert "Python" in result["skills"]
+    assert "JavaScript" in result["skills"]
+    assert "Git" in result["skills"]
+    assert "React" in result["skills"]
+    assert "SQL" in result["skills"]
+    assert result["education"]
+    assert result["experience"]
+    assert result["projects"]
+
+
+def test_resume_intelligence_rejects_empty_resume():
+    response = client.post(
+        "/api/resume/intelligence",
+        files={"resume": ("empty.txt", "x", "text/plain")},
+    )
+
+    assert response.status_code == 422
+
+
+def test_mentor_returns_groq_response_without_fake_fallback():
+    fake_content = "Start with Python fundamentals, then build one small data task."
+    completion = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content=fake_content),
+                finish_reason="stop",
+            )
+        ]
+    )
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=Mock(return_value=completion))
+        )
+    )
+    app.dependency_overrides[get_groq_client] = lambda: fake_client
+
+    response = client.post(
+        "/api/mentor",
+        json={
+            "question": "What should I study next?",
+            "student_context": {
+                "career_goal": "AI/ML Engineer",
+                "experience_level": "Beginner",
+                "weekly_availability": "2–4 hours",
+            },
+            "history": [],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == fake_content
+    assert response.json()["suggested_topics"]
+    call = fake_client.chat.completions.create.call_args.kwargs
+    assert call["model"] == "openai/gpt-oss-120b"
+    assert call["max_completion_tokens"] == 4096
+    assert call["reasoning_effort"] == "low"
+    assert call["messages"][0]["role"] == "user"
+    assert call["messages"][-1] == {
+        "role": "user",
+        "content": "What should I study next?",
+    }
+    instructions = json.loads(call["messages"][0]["content"])["instructions"].lower()
+    assert "numbered lists" in instructions
+    assert "practice question" in instructions
+    assert "explain differently" in instructions
+    assert "do not repeat earlier explanations" in instructions
+    assert "never use markdown tables" in instructions
+    assert "html tags" in instructions
+    assert "5-7 main points" in instructions
+    assert "do not generate a complete study plan unless asked" in instructions
+
+
+def test_mentor_keeps_follow_up_history_and_specialization_context():
+    completion = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="## Simpler example\n1. A callback runs later."),
+                finish_reason="stop",
+            )
+        ]
+    )
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=Mock(return_value=completion))
+        )
+    )
+    app.dependency_overrides[get_groq_client] = lambda: fake_client
+
+    response = client.post(
+        "/api/mentor",
+        json={
+            "question": "Can you make that callback example smaller?",
+            "student_context": {
+                "career_goal": "Web Developer",
+                "experience_level": "Beginner",
+                "current_subtopic": "JavaScript callbacks",
+            },
+            "history": [
+                {"role": "user", "content": "Explain callbacks simply."},
+                {"role": "assistant", "content": "A callback is a function passed to another function."},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    messages = fake_client.chat.completions.create.call_args.kwargs["messages"]
+    assert messages[-3:] == [
+        {"role": "user", "content": "Explain callbacks simply."},
+        {"role": "assistant", "content": "A callback is a function passed to another function."},
+        {"role": "user", "content": "Can you make that callback example smaller?"},
+    ]
+    mentor_context = json.loads(messages[0]["content"])
+    assert mentor_context["student_context"]["current_subtopic"] == "JavaScript callbacks"
+
+
+@pytest.mark.parametrize(
+    ("error_type", "status_code", "expected_status", "expected_detail"),
+    [
+        (RateLimitError, 429, 429, "Groq rate limit reached."),
+        (
+            APIStatusError,
+            503,
+            503,
+            "Groq is temporarily unavailable.",
+        ),
+    ],
+)
+def test_mentor_maps_groq_provider_errors_safely(
+    error_type,
+    status_code,
+    expected_status,
+    expected_detail,
+    caplog,
+):
+    provider_error = error_type(
+        "Private context test text",
+        response=Response(
+            status_code,
+            request=Request(
+                "POST",
+                "https://api.groq.com/openai/v1/chat/completions",
+            ),
+        ),
+        body={"error": {"message": "Provider error", "code": "test_error"}},
+    )
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=Mock(side_effect=provider_error))
+        )
+    )
+    app.dependency_overrides[get_groq_client] = lambda: fake_client
+
+    with caplog.at_level(logging.ERROR, logger="app.main"):
+        response = client.post(
+            "/api/mentor",
+            json={
+                "question": "What should I learn after Python?",
+                "student_context": {
+                    "career_goal": "Private context test text",
+                    "experience_level": "non-standard level",
+                },
+            },
+        )
+
+    assert response.status_code == expected_status
+    assert expected_detail in response.json()["detail"]
+    assert "Private context test text" not in caplog.text

@@ -1,19 +1,23 @@
 import { useMemo } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
 import { Check, Circle, Clock3, ExternalLink, Target } from 'lucide-react'
 import MvpShell from './MvpShell.jsx'
 import { generateWeeklyPlan } from './learning/generateWeeklyPlan.js'
 
 function LearningTask({ task, weekNumber, complete, onToggle }) {
+  const reduceMotion = useReducedMotion()
+
   return (
-    <article
+    <motion.article
       className={`rounded-2xl border p-4 transition-colors motion-reduce:transition-none ${
         complete
           ? 'border-[#80ddc1]/20 bg-[#80ddc1]/[0.045]'
           : 'border-white/[0.08] bg-[#1a1d29]'
       }`}
+      whileHover={reduceMotion ? undefined : { y: -1 }}
     >
       <div className="flex items-start gap-3">
-        <button
+        <motion.button
           aria-label={`${complete ? 'Mark incomplete' : 'Mark complete'}: ${task.title} (Week ${weekNumber})`}
           aria-pressed={complete}
           className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#aaa8ff] ${
@@ -23,13 +27,15 @@ function LearningTask({ task, weekNumber, complete, onToggle }) {
           }`}
           onClick={onToggle}
           type="button"
+          whileHover={reduceMotion ? undefined : { scale: 1.04 }}
+          whileTap={reduceMotion ? undefined : { scale: 0.94 }}
         >
           {complete ? (
             <Check aria-hidden="true" size={16} />
           ) : (
             <Circle aria-hidden="true" size={15} />
           )}
-        </button>
+        </motion.button>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <h3
@@ -76,7 +82,7 @@ function LearningTask({ task, weekNumber, complete, onToggle }) {
           </div>
         </div>
       </div>
-    </article>
+    </motion.article>
   )
 }
 
@@ -86,6 +92,7 @@ function LearningPlan({
   onNavigate,
   onToggleTask,
 }) {
+  const reduceMotion = useReducedMotion()
   const plan = useMemo(() => generateWeeklyPlan(profile), [profile])
   const totalTasks = plan.weeks.reduce((sum, week) => sum + week.tasks.length, 0)
   const completedCount = plan.weeks.reduce(
@@ -144,19 +151,24 @@ function LearningPlan({
           className="mt-4 h-2 overflow-hidden rounded-full bg-white/10"
           role="progressbar"
         >
-          <div
+          <motion.div
             className="h-full rounded-full bg-[#9693ff] transition-[width] duration-300 motion-reduce:transition-none"
-            style={{ width: `${progress}%` }}
+            animate={{ width: `${progress}%` }}
+            initial={{ width: reduceMotion ? `${progress}%` : '0%' }}
+            transition={{ duration: reduceMotion ? 0 : 0.45, ease: 'easeOut' }}
           />
         </div>
       </section>
 
       <div className="space-y-5">
         {plan.weeks.map((week) => (
-          <section
+          <motion.section
             aria-labelledby={`week-${week.week}-title`}
             className="rounded-3xl border border-white/[0.09] bg-[#191c28] p-5 sm:p-6"
+            initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
+            animate={{ opacity: 1, y: 0 }}
             key={week.week}
+            transition={{ duration: reduceMotion ? 0 : 0.22, delay: reduceMotion ? 0 : (week.week - 1) * 0.04 }}
           >
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-start gap-3">
@@ -190,7 +202,7 @@ function LearningPlan({
                 />
               ))}
             </div>
-          </section>
+          </motion.section>
         ))}
       </div>
 

@@ -3,8 +3,11 @@ import { GraduationCap } from 'lucide-react'
 
 const navigation = [
   { id: 'dashboard', label: 'Dashboard' },
+  { id: 'resume', label: 'Resume Intelligence' },
   { id: 'skill-gap', label: 'Skill Gap Analysis' },
   { id: 'learning-plan', label: 'Learning Plan' },
+  { id: 'practice', label: 'Practice Center' },
+  { id: 'progress', label: 'Progress & Mentor' },
 ]
 
 function MvpShell({ activeView, onNavigate, children }) {
@@ -38,7 +41,7 @@ function MvpShell({ activeView, onNavigate, children }) {
             className="-mx-1 flex gap-1 overflow-x-auto pb-1 lg:mx-0 lg:pb-0"
           >
             {navigation.map((item) => (
-              <button
+              <motion.button
                 aria-current={activeView === item.id ? 'page' : undefined}
                 className={`shrink-0 rounded-xl px-3 py-2 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#aaa8ff] motion-reduce:transition-none ${
                   activeView === item.id
@@ -47,10 +50,12 @@ function MvpShell({ activeView, onNavigate, children }) {
                 }`}
                 key={item.id}
                 onClick={() => onNavigate(item.id)}
+                whileHover={reduceMotion ? undefined : { y: -1 }}
+                whileTap={reduceMotion ? undefined : { scale: 0.98 }}
                 type="button"
               >
                 {item.label}
-              </button>
+              </motion.button>
             ))}
           </nav>
         </div>
@@ -59,8 +64,9 @@ function MvpShell({ activeView, onNavigate, children }) {
       <motion.main
         animate={{ opacity: 1, y: 0 }}
         className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10"
+        key={activeView}
         initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
-        transition={{ duration: reduceMotion ? 0 : 0.25, ease: 'easeOut' }}
+        transition={{ duration: reduceMotion ? 0 : 0.22, ease: 'easeOut' }}
       >
         {children}
       </motion.main>

@@ -4,11 +4,16 @@ import LearningPlan from './LearningPlan.jsx'
 import Onboarding from './Onboarding.jsx'
 import SkillGapAnalysis from './SkillGapAnalysis.jsx'
 import WelcomePage from './WelcomePage.jsx'
+import ResumeIntelligence from './ResumeIntelligence.jsx'
+import PracticeCenter from './PracticeCenter.jsx'
+import ProgressIntelligence from './ProgressIntelligence.jsx'
 
 const STORAGE_KEY = 'edupath-onboarding-v1'
 const SCREEN_STORAGE_KEY = 'edupath-screen-v1'
 const COMPLETED_PROFILES_KEY = 'edupath-completed-profiles-v1'
 const TASK_PROGRESS_KEY = 'edupath-task-progress-v1'
+const RESUME_KEY = 'edupath-resume-intelligence-v1'
+const QUIZ_PROGRESS_KEY = 'edupath-quiz-progress-v1'
 
 const emptyAnswers = {
   goal: '',
@@ -17,6 +22,21 @@ const emptyAnswers = {
   otherSkill: '',
   hours: '',
   preference: '',
+}
+
+function readJsonStorage(key, fallback) {
+  try {
+    const saved = localStorage.getItem(key)
+    return saved ? JSON.parse(saved) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function readQuizProgress(profileId) {
+  const saved = readJsonStorage(QUIZ_PROGRESS_KEY, null)
+  if (!saved || saved.profileId !== profileId) return {}
+  return saved.scores && typeof saved.scores === 'object' ? saved.scores : {}
 }
 
 function readDraft() {
@@ -143,6 +163,7 @@ function readInitialState() {
   const draftState = readDraft()
   const profileState = readCompletedProfiles()
   const taskProgress = readTaskProgress()
+  const resumeIntelligence = readJsonStorage(RESUME_KEY, {})
   let screen = draftState.hasDraft ? 'onboarding' : 'welcome'
   let activeProfileId = null
   let screenError = ''
@@ -155,15 +176,21 @@ function readInitialState() {
         'welcome',
         'onboarding',
         'dashboard',
+        'resume',
         'skill-gap',
         'learning-plan',
+        'practice',
+        'progress',
         'complete',
       ]
       if (parsed?.version === 1 && allowedScreens.includes(parsed.screen)) {
         const requiresProfile = [
           'dashboard',
+          'resume',
           'skill-gap',
           'learning-plan',
+          'practice',
+          'progress',
           'complete',
         ].includes(parsed.screen)
         const profileExists = profileState.profiles.some(
@@ -201,6 +228,8 @@ function readInitialState() {
     profiles: profileState.profiles,
     activeProfileId,
     taskProgress,
+    resumeIntelligence,
+    quizProgress: readQuizProgress(activeProfileId),
     error: draftState.error || profileState.error || screenError,
   }
 }
@@ -213,6 +242,10 @@ function App() {
     initial.activeProfileId,
   )
   const [taskProgress, setTaskProgress] = useState(initial.taskProgress)
+  const [resumeIntelligence, setResumeIntelligence] = useState(
+    initial.resumeIntelligence,
+  )
+  const [quizProgress, setQuizProgress] = useState(initial.quizProgress)
   const [storageNotice, setStorageNotice] = useState(initial.error)
   const [screen, setScreen] = useState(initial.screen)
 
@@ -240,7 +273,7 @@ function App() {
           version: 1,
           screen,
           ...(activeProfileId &&
-          ['dashboard', 'skill-gap', 'learning-plan', 'complete'].includes(
+          ['dashboard', 'resume', 'skill-gap', 'learning-plan', 'practice', 'progress', 'complete'].includes(
             screen,
           )
             ? { profileId: activeProfileId }
@@ -356,6 +389,94 @@ function App() {
     })
   }
 
+  function saveResumeIntelligence(result) {
+    const resumeNameMap = {
+      HTML: 'HTML & CSS',
+      CSS: 'HTML & CSS',
+      GitHub: 'Git & GitHub',
+      Git: 'Git & GitHub',
+      Python: 'Python',
+      JavaScript: 'JavaScript',
+      SQL: 'SQL',
+      'Machine Learning': 'Machine-learning basics',
+      'Data Analysis': 'Data analysis',
+      Statistics: 'Math & statistics',
+      Figma: 'Design tools',
+    }
+    const resumeSkills = (result.skills ?? [])
+      .map((skill) => resumeNameMap[skill] ?? skill)
+    const savedResult = { ...result, profileId: activeProfileId }
+    setResumeIntelligence(savedResult)
+    try {
+      localStorage.setItem(
+        RESUME_KEY,
+        JSON.stringify({ version: 1, ...savedResult }),
+      )
+    } catch {
+      setStorageNotice('Your resume summary could not be saved in this browser.')
+    }
+
+    if (activeProfileId && resumeSkills.length) {
+      const nextProfiles = completedProfiles.map((profile) =>
+        profile.id === activeProfileId
+          ? {
+              ...profile,
+              answers: {
+                ...profile.answers,
+                skills: [
+                  ...new Set([
+                    ...(profile.answers.skills ?? []),
+                    ...resumeSkills,
+                  ]),
+                ],
+              },
+            }
+          : profile,
+      )
+      setCompletedProfiles(nextProfiles)
+      try {
+        localStorage.setItem(
+          COMPLETED_PROFILES_KEY,
+          JSON.stringify({ version: 1, profiles: nextProfiles }),
+        )
+      } catch {
+        setStorageNotice('Resume skills were added for this session, but could not be saved permanently.')
+      }
+    }
+  }
+
+  function clearResumeIntelligence() {
+    setResumeIntelligence(null)
+    try {
+      localStorage.removeItem(RESUME_KEY)
+    } catch {
+      setStorageNotice('Your resume report could not be cleared from this browser.')
+    }
+  }
+
+  function saveQuizProgress(result) {
+    setQuizProgress((current) => {
+      const next = {
+        ...current,
+        [result.topic]: {
+          score: result.score,
+          total: result.total,
+          weakTopics: result.weakTopics,
+          completedAt: new Date().toISOString(),
+        },
+      }
+      try {
+        localStorage.setItem(
+          QUIZ_PROGRESS_KEY,
+          JSON.stringify({ version: 1, profileId: activeProfileId, scores: next }),
+        )
+      } catch {
+        setStorageNotice('Your quiz score could not be saved in this browser.')
+      }
+      return next
+    })
+  }
+
   const activeProfile = completedProfiles.find(
     (profile) => profile.id === activeProfileId,
   )
@@ -412,6 +533,31 @@ function App() {
           completedTaskIds={taskProgress[activeProfile.id] ?? []}
           onNavigate={setScreen}
           onToggleTask={toggleTask}
+        />
+      )}
+      {activeProfile && screen === 'resume' && (
+        <ResumeIntelligence
+          onNavigate={setScreen}
+          onResumeCleared={clearResumeIntelligence}
+          onResumeSaved={saveResumeIntelligence}
+          profile={activeProfile}
+          resumeIntelligence={resumeIntelligence}
+        />
+      )}
+      {activeProfile && screen === 'practice' && (
+        <PracticeCenter
+          onNavigate={setScreen}
+          onQuizComplete={saveQuizProgress}
+          profile={activeProfile}
+        />
+      )}
+      {activeProfile && screen === 'progress' && (
+        <ProgressIntelligence
+          completedTaskIds={taskProgress[activeProfile.id] ?? []}
+          onNavigate={setScreen}
+          profile={activeProfile}
+          quizProgress={quizProgress}
+          resumeIntelligence={resumeIntelligence}
         />
       )}
     </>
