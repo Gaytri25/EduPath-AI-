@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
+import Dashboard from './Dashboard.jsx'
+import LearningPlan from './LearningPlan.jsx'
 import Onboarding from './Onboarding.jsx'
+import SkillGapAnalysis from './SkillGapAnalysis.jsx'
 import WelcomePage from './WelcomePage.jsx'
 
 const STORAGE_KEY = 'edupath-onboarding-v1'
 const SCREEN_STORAGE_KEY = 'edupath-screen-v1'
 const COMPLETED_PROFILES_KEY = 'edupath-completed-profiles-v1'
+const TASK_PROGRESS_KEY = 'edupath-task-progress-v1'
 
 const emptyAnswers = {
   goal: '',
@@ -108,9 +112,37 @@ function readCompletedProfiles() {
   }
 }
 
+function readTaskProgress() {
+  try {
+    const saved = localStorage.getItem(TASK_PROGRESS_KEY)
+    if (!saved) return {}
+
+    const parsed = JSON.parse(saved)
+    if (
+      parsed?.version !== 1 ||
+      !parsed.profiles ||
+      typeof parsed.profiles !== 'object'
+    ) {
+      return {}
+    }
+
+    return Object.fromEntries(
+      Object.entries(parsed.profiles).map(([profileId, taskIds]) => [
+        profileId,
+        Array.isArray(taskIds)
+          ? taskIds.filter((taskId) => typeof taskId === 'string')
+          : [],
+      ]),
+    )
+  } catch {
+    return {}
+  }
+}
+
 function readInitialState() {
   const draftState = readDraft()
   const profileState = readCompletedProfiles()
+  const taskProgress = readTaskProgress()
   let screen = draftState.hasDraft ? 'onboarding' : 'welcome'
   let activeProfileId = null
   let screenError = ''
@@ -119,20 +151,39 @@ function readInitialState() {
     const saved = localStorage.getItem(SCREEN_STORAGE_KEY)
     if (saved) {
       const parsed = JSON.parse(saved)
-      const allowedScreens = ['welcome', 'onboarding', 'complete']
+      const allowedScreens = [
+        'welcome',
+        'onboarding',
+        'dashboard',
+        'skill-gap',
+        'learning-plan',
+        'complete',
+      ]
       if (parsed?.version === 1 && allowedScreens.includes(parsed.screen)) {
+        const requiresProfile = [
+          'dashboard',
+          'skill-gap',
+          'learning-plan',
+          'complete',
+        ].includes(parsed.screen)
+        const profileExists = profileState.profiles.some(
+          (profile) => profile.id === parsed.profileId,
+        )
         if (
-          parsed.screen !== 'complete' ||
-          profileState.profiles.some(
-            (profile) => profile.id === parsed.profileId,
-          )
+          parsed.screen !== 'onboarding' ||
+          draftState.hasDraft
         ) {
-          screen = parsed.screen
-          activeProfileId =
-            parsed.screen === 'complete' ? parsed.profileId : null
+          if (!requiresProfile || profileExists) {
+            screen =
+              parsed.screen === 'complete' ? 'dashboard' : parsed.screen
+            activeProfileId = requiresProfile ? parsed.profileId : null
+          } else {
+            screenError =
+              'Your last screen could not be restored, so the welcome page is ready.'
+          }
         } else {
           screenError =
-            'Your last screen could not be restored, so the welcome page is ready.'
+            'Your unfinished onboarding draft could not be restored, so the welcome page is ready.'
         }
       } else {
         screenError =
@@ -149,6 +200,7 @@ function readInitialState() {
     screen,
     profiles: profileState.profiles,
     activeProfileId,
+    taskProgress,
     error: draftState.error || profileState.error || screenError,
   }
 }
@@ -160,6 +212,7 @@ function App() {
   const [activeProfileId, setActiveProfileId] = useState(
     initial.activeProfileId,
   )
+  const [taskProgress, setTaskProgress] = useState(initial.taskProgress)
   const [storageNotice, setStorageNotice] = useState(initial.error)
   const [screen, setScreen] = useState(initial.screen)
 
@@ -186,7 +239,12 @@ function App() {
         JSON.stringify({
           version: 1,
           screen,
-          ...(screen === 'complete' ? { profileId: activeProfileId } : {}),
+          ...(activeProfileId &&
+          ['dashboard', 'skill-gap', 'learning-plan', 'complete'].includes(
+            screen,
+          )
+            ? { profileId: activeProfileId }
+            : {}),
         }),
       )
     } catch {
@@ -196,11 +254,27 @@ function App() {
     }
   }, [screen, activeProfileId])
 
+  useEffect(() => {
+    if (!activeProfileId) return
+
+    try {
+      localStorage.setItem(
+        TASK_PROGRESS_KEY,
+        JSON.stringify({ version: 1, profiles: taskProgress }),
+      )
+    } catch {
+      setStorageNotice(
+        'Your task progress could not be saved in this browser.',
+      )
+    }
+  }, [activeProfileId, taskProgress])
+
   function completeProfile() {
     const profile = {
       id: globalThis.crypto?.randomUUID?.() ?? `profile-${Date.now()}`,
       completedAt: new Date().toISOString(),
       answers: { ...draft.answers, skills: [...draft.answers.skills] },
+      skillRatings: {},
     }
     const nextProfiles = [...completedProfiles, profile]
 
@@ -220,7 +294,7 @@ function App() {
       setActiveProfileId(profile.id)
       setCompletedProfiles(nextProfiles)
     }
-    setScreen('complete')
+    setScreen('dashboard')
   }
 
   function startOver() {
@@ -238,6 +312,48 @@ function App() {
       )
     }
     setScreen('welcome')
+  }
+
+  function updateSkillRating(skillId, rating) {
+    const nextProfiles = completedProfiles.map((profile) =>
+      profile.id === activeProfileId
+        ? {
+            ...profile,
+            skillRatings: {
+              ...(profile.skillRatings ?? {}),
+              [skillId]: rating,
+            },
+          }
+        : profile,
+    )
+
+    setCompletedProfiles(nextProfiles)
+    try {
+      localStorage.setItem(
+        COMPLETED_PROFILES_KEY,
+        JSON.stringify({ version: 1, profiles: nextProfiles }),
+      )
+      setStorageNotice('')
+    } catch {
+      setStorageNotice(
+        'Your skill ratings could not be saved in this browser.',
+      )
+    }
+  }
+
+  function toggleTask(taskId) {
+    if (!activeProfileId) return
+
+    setTaskProgress((current) => {
+      const completed = new Set(current[activeProfileId] ?? [])
+      if (completed.has(taskId)) completed.delete(taskId)
+      else completed.add(taskId)
+
+      return {
+        ...current,
+        [activeProfileId]: [...completed],
+      }
+    })
   }
 
   const activeProfile = completedProfiles.find(
@@ -275,65 +391,28 @@ function App() {
           onExit={() => setScreen('welcome')}
         />
       )}
-      {screen === 'complete' && (
-        <main className="flex min-h-screen items-center justify-center px-6 py-16">
-          <section className="w-full max-w-xl rounded-3xl border border-line bg-white p-8 text-center shadow-[0_20px_70px_-45px_rgba(32,32,52,0.28)] sm:p-12">
-            <div className="mx-auto mb-6 flex size-14 items-center justify-center rounded-2xl bg-brand/10 text-brand">
-              <span aria-hidden="true" className="text-2xl">✓</span>
-            </div>
-            <p className="mb-3 text-sm font-semibold tracking-[0.18em] text-brand uppercase">
-              Profile complete
-            </p>
-            <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-              A thoughtful first step.
-            </h1>
-            <p className="mx-auto mt-4 max-w-md leading-7 text-muted">
-              Your learning preferences are ready. No AI analysis or learning
-              plan has been generated yet.
-            </p>
-            {activeProfile && (
-              <dl className="mt-7 space-y-3 rounded-2xl border border-line bg-[#f8f8f6] p-5 text-left">
-                {[
-                  ['Learning goal', activeProfile.answers.goal],
-                  ['Experience', activeProfile.answers.experience],
-                  [
-                    'Skills',
-                    [
-                      ...activeProfile.answers.skills.filter(
-                        (skill) => skill !== 'Other',
-                      ),
-                      ...(activeProfile.answers.skills.includes('Other') &&
-                      activeProfile.answers.otherSkill
-                        ? [activeProfile.answers.otherSkill]
-                        : []),
-                    ].join(', ') || 'Not provided',
-                  ],
-                  ['Weekly time', activeProfile.answers.hours],
-                  ['Learning preference', activeProfile.answers.preference],
-                ].map(([label, value]) => (
-                  <div
-                    className="flex flex-col gap-1 sm:flex-row sm:justify-between sm:gap-4"
-                    key={label}
-                  >
-                    <dt className="text-xs font-semibold tracking-wide text-muted uppercase">
-                      {label}
-                    </dt>
-                    <dd className="text-sm font-medium text-ink">
-                      {value || 'Not provided'}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-            <button
-              className="mt-8 rounded-full bg-brand px-6 py-3 text-sm font-semibold text-white transition hover:bg-brand/90 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand active:scale-[0.98] motion-reduce:transition-none"
-              onClick={startOver}
-              type="button"
-            >
-              Return to welcome
-            </button>
-          </section>
-        </main>
+      {activeProfile && screen === 'dashboard' && (
+        <Dashboard
+          profile={activeProfile}
+          completedTaskIds={taskProgress[activeProfile.id] ?? []}
+          onNavigate={setScreen}
+          onStartOver={startOver}
+        />
+      )}
+      {activeProfile && screen === 'skill-gap' && (
+        <SkillGapAnalysis
+          profile={activeProfile}
+          onNavigate={setScreen}
+          onRatingChange={updateSkillRating}
+        />
+      )}
+      {activeProfile && screen === 'learning-plan' && (
+        <LearningPlan
+          profile={activeProfile}
+          completedTaskIds={taskProgress[activeProfile.id] ?? []}
+          onNavigate={setScreen}
+          onToggleTask={toggleTask}
+        />
       )}
     </>
   )

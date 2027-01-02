@@ -9,6 +9,7 @@ import App from './App.jsx'
 const draftKey = 'edupath-onboarding-v1'
 const screenKey = 'edupath-screen-v1'
 const completedKey = 'edupath-completed-profiles-v1'
+const taskProgressKey = 'edupath-task-progress-v1'
 
 const completeAnswers = {
   goal: 'AI/ML Engineer',
@@ -35,6 +36,20 @@ function saveScreen(screenName, profileId) {
       ...(profileId ? { profileId } : {}),
     }),
   )
+}
+
+function saveCompletedProfile({
+  id = 'profile-test',
+  answers = completeAnswers,
+  skillRatings = {},
+} = {}) {
+  const profile = { id, answers, skillRatings }
+  localStorage.setItem(
+    completedKey,
+    JSON.stringify({ version: 1, profiles: [profile] }),
+  )
+  saveScreen('dashboard', id)
+  return profile
 }
 
 async function startOnboarding(user) {
@@ -148,7 +163,7 @@ describe('onboarding persistence', () => {
     render(<App />)
 
     expect(screen.getByText('Profile review')).toBeInTheDocument()
-    expect(screen.getByText('AI/ML Engineer')).toBeInTheDocument()
+    expect(screen.getAllByText('AI/ML Engineer').length).toBeGreaterThan(0)
   })
 
   it('saves completed profiles separately and restores them after refresh', async () => {
@@ -161,17 +176,99 @@ describe('onboarding persistence', () => {
       expect(completed.version).toBe(1)
       expect(completed.profiles).toHaveLength(1)
       expect(completed.profiles[0].answers).toMatchObject(completeAnswers)
+      const savedScreen = JSON.parse(localStorage.getItem(screenKey))
+      expect(savedScreen.screen).toBe('dashboard')
+      expect(savedScreen.profileId).toBe(completed.profiles[0].id)
     })
     expect(localStorage.getItem(draftKey)).toBeNull()
-    expect(screen.getByText('Profile complete')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Make progress, one week at a time.',
+      }),
+    ).toBeInTheDocument()
 
     firstRender.unmount()
     render(<App />)
 
-    expect(screen.getByText('Profile complete')).toBeInTheDocument()
-    expect(screen.getByText('AI/ML Engineer')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', {
+        name: 'Make progress, one week at a time.',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('AI/ML Engineer').length).toBeGreaterThan(0)
     expect(screen.getByText('Intermediate')).toBeInTheDocument()
     expect(screen.getByText('5–7 hours')).toBeInTheDocument()
+  })
+
+  it('renders the dashboard from a completed onboarding profile', async () => {
+    saveCompletedProfile()
+    render(<App />)
+
+    expect(
+      screen.getByRole('heading', {
+        name: 'Make progress, one week at a time.',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('AI/ML Engineer').length).toBeGreaterThan(0)
+    expect(screen.getByText('Intermediate')).toBeInTheDocument()
+    expect(screen.getByText('5–7 hours')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Explore skill gaps' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Open learning plan' }),
+    ).toBeInTheDocument()
+
+    await userEvent.setup().click(
+      screen.getByRole('button', { name: 'Skill Gap Analysis' }),
+    )
+    expect(
+      await screen.findByText(/rule-based demo/),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('Needs improvement').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Missing').length).toBeGreaterThan(0)
+  })
+
+  it('persists task completion and progress after a refresh', async () => {
+    const user = userEvent.setup()
+    saveCompletedProfile()
+    const firstRender = render(<App />)
+    await user.click(
+      screen.getByRole('button', { name: 'Learning Plan' }),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Week 1' }),
+    ).toBeInTheDocument()
+
+    const taskButton = screen.getAllByRole('button', {
+      name: /^Mark complete:/,
+    })[0]
+    const taskLabel = taskButton.getAttribute('aria-label')
+    await user.click(taskButton)
+
+    await waitFor(() => {
+      const progress = JSON.parse(localStorage.getItem(taskProgressKey))
+      expect(progress.version).toBe(1)
+      expect(progress.profiles['profile-test']).toHaveLength(1)
+    })
+    expect(
+      screen.getByRole('progressbar', { name: 'Learning plan progress' }),
+    ).toHaveAttribute('aria-valuenow', '8')
+
+    firstRender.unmount()
+    render(<App />)
+
+    expect(
+      await screen.findByRole('heading', { name: 'Week 1' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: taskLabel.replace('Mark complete:', 'Mark incomplete:'),
+      }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByRole('progressbar', { name: 'Learning plan progress' }),
+    ).toHaveAttribute('aria-valuenow', '8')
   })
 
   it('returns to the summary after editing one section and preserves other answers', async () => {
