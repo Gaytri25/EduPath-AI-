@@ -15,15 +15,21 @@ import LearningAssistant from './LearningAssistant.jsx'
 import { analyzeSkillGaps } from './learning/analyzeSkillGaps.js'
 import { generateWeeklyPlan } from './learning/generateWeeklyPlan.js'
 
-function ProfileStat({ icon: Icon, label, value }) {
+function ProfileStat({ icon: Icon, label, value, index, reduceMotion }) {
   return (
-    <div className="group rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4 transition duration-200 hover:-translate-y-0.5 hover:border-[#aaa8ff]/25 hover:bg-white/[0.055] motion-reduce:transition-none">
+    <motion.div
+      animate={{ opacity: 1, y: 0 }}
+      className="group rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4 transition duration-200 hover:border-[#aaa8ff]/25 hover:bg-white/[0.055] motion-reduce:transition-none"
+      initial={{ opacity: 0, y: reduceMotion ? 0 : 7 }}
+      transition={{ duration: reduceMotion ? 0 : 0.22, delay: reduceMotion ? 0 : index * 0.04 }}
+      whileHover={reduceMotion ? undefined : { y: -2 }}
+    >
       <div className="mb-3 flex size-9 items-center justify-center rounded-xl bg-[#8885f4]/10 text-[#aaa8ff] transition-colors group-hover:bg-[#8885f4]/20 motion-reduce:transition-none">
         <Icon aria-hidden="true" size={18} />
       </div>
       <p className="text-xs font-medium text-[#9799aa]">{label}</p>
       <p className="mt-1 text-sm font-semibold text-white">{value || 'Not provided'}</p>
-    </div>
+    </motion.div>
   )
 }
 
@@ -83,14 +89,16 @@ function Dashboard({
               available time.
             </p>
           </div>
-          <button
+          <motion.button
             className="inline-flex items-center justify-center gap-2 self-start rounded-xl border border-white/10 bg-white/[0.035] px-4 py-2.5 text-sm font-medium text-[#c5c6d2] transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#aaa8ff] sm:self-auto motion-reduce:transition-none"
             onClick={onStartOver}
+            whileHover={reduceMotion ? undefined : { y: -1 }}
+            whileTap={reduceMotion ? undefined : { scale: 0.98 }}
             type="button"
           >
             <RotateCcw aria-hidden="true" size={15} />
             Start a new profile
-          </button>
+          </motion.button>
         </div>
       </motion.section>
 
@@ -118,22 +126,30 @@ function Dashboard({
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <ProfileStat
             icon={Target}
+            index={0}
             label="Target career"
+            reduceMotion={reduceMotion}
             value={answers.goal}
           />
           <ProfileStat
             icon={Layers3}
+            index={1}
             label="Experience"
+            reduceMotion={reduceMotion}
             value={answers.experience}
           />
           <ProfileStat
             icon={Clock3}
+            index={2}
             label="Weekly availability"
+            reduceMotion={reduceMotion}
             value={answers.hours}
           />
           <ProfileStat
             icon={BookOpenCheck}
+            index={3}
             label="Learning style"
+            reduceMotion={reduceMotion}
             value={answers.preference}
           />
         </div>
@@ -169,6 +185,7 @@ function Dashboard({
           className="rounded-3xl border border-[#aaa8ff]/15 bg-[linear-gradient(145deg,#1d2030_0%,#191c28_76%)] p-5 shadow-[0_20px_55px_-45px_rgba(137,133,244,0.45)] sm:p-7"
           initial={{ opacity: 0, y: reduceMotion ? 0 : 14 }}
           transition={{ duration: reduceMotion ? 0 : 0.32, delay: reduceMotion ? 0 : 0.08 }}
+          whileHover={reduceMotion ? undefined : { y: -2 }}
         >
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -201,14 +218,16 @@ function Dashboard({
           <p className="mt-3 text-sm text-[#a9aabb]">
             {completedCount} of {taskCount} suggested tasks complete
           </p>
-          <button
+          <motion.button
             className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#8d8af5] px-4 py-3 text-sm font-semibold text-[#171727] transition hover:bg-[#aaa8ff] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c1bfff] active:scale-[0.98] motion-reduce:transition-none"
             onClick={() => onNavigate('learning-plan')}
             type="button"
+            whileHover={reduceMotion ? undefined : { y: -1 }}
+            whileTap={reduceMotion ? undefined : { scale: 0.98 }}
           >
             Open learning plan
             <ArrowRight aria-hidden="true" size={16} />
-          </button>
+          </motion.button>
         </motion.div>
 
         <motion.div
@@ -216,6 +235,7 @@ function Dashboard({
           className="rounded-3xl border border-white/[0.09] bg-[#191c28] p-5 transition duration-200 hover:border-[#69d6bb]/20 sm:p-7 motion-reduce:transition-none"
           initial={{ opacity: 0, y: reduceMotion ? 0 : 14 }}
           transition={{ duration: reduceMotion ? 0 : 0.32, delay: reduceMotion ? 0 : 0.12 }}
+          whileHover={reduceMotion ? undefined : { y: -2 }}
         >
           <div className="flex size-10 items-center justify-center rounded-xl bg-[#69d6bb]/10 text-[#79dec4]">
             <Compass aria-hidden="true" size={19} />
@@ -235,14 +255,16 @@ function Dashboard({
               career exploration suggestions.
             </p>
           )}
-          <button
+          <motion.button
             className="mt-6 inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#aaa8ff]"
             onClick={() => onNavigate('skill-gap')}
             type="button"
+            whileHover={reduceMotion ? undefined : { y: -1 }}
+            whileTap={reduceMotion ? undefined : { scale: 0.98 }}
           >
             Explore skill gaps
             <ArrowRight aria-hidden="true" size={16} />
-          </button>
+          </motion.button>
         </motion.div>
       </section>
       <LearningAssistant
