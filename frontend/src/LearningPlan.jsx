@@ -43,15 +43,37 @@ function LearningTask({ task, weekNumber, complete, onToggle }) {
             </span>
           </div>
           <p className="mt-2 text-sm leading-6 text-[#a9aabb]">{task.description}</p>
-          <a
-            className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-[#b8b6ff] underline-offset-4 hover:text-white hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#aaa8ff]"
-            href={task.resource.url}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {task.resource.title}
-            <ExternalLink aria-hidden="true" size={13} />
-          </a>
+          <div className="mt-4">
+            <p className="mb-2 text-[10px] font-semibold tracking-[0.16em] text-[#858799] uppercase">
+              Study resources
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {task.resources.map((resource) => (
+                <a
+                  className="group/resource rounded-xl border border-white/[0.07] bg-black/[0.12] p-3 transition hover:border-[#aaa8ff]/25 hover:bg-[#aaa8ff]/[0.045] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#aaa8ff] motion-reduce:transition-none"
+                  href={resource.url}
+                  key={`${resource.type}-${resource.url}`}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2 py-1 text-[10px] font-semibold tracking-wide text-[#bfc0ce] uppercase">
+                    {resource.type}
+                  </span>
+                  <span className="mt-2 flex items-center justify-between gap-2 text-sm font-semibold text-[#d3d1ff] group-hover/resource:text-white">
+                    {resource.title}
+                    <ExternalLink
+                      aria-hidden="true"
+                      className="shrink-0"
+                      size={13}
+                    />
+                  </span>
+                  <span className="mt-1 block text-xs leading-5 text-[#999baa]">
+                    {resource.description}
+                  </span>
+                </a>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     </article>

@@ -11,8 +11,12 @@ function MvpShell({ activeView, onNavigate, children }) {
   const reduceMotion = useReducedMotion()
 
   return (
-    <div className="min-h-screen bg-[#11131b] text-[#f4f4fb]">
-      <header className="border-b border-white/10 bg-[#151722]">
+    <div className="relative isolate min-h-screen overflow-hidden bg-[#11131b] text-[#f4f4fb]">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-56 left-1/3 -z-10 size-[34rem] rounded-full bg-[#8985f4]/[0.07] blur-[120px]"
+      />
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#151722]/95 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
@@ -38,7 +42,7 @@ function MvpShell({ activeView, onNavigate, children }) {
                 aria-current={activeView === item.id ? 'page' : undefined}
                 className={`shrink-0 rounded-xl px-3 py-2 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#aaa8ff] motion-reduce:transition-none ${
                   activeView === item.id
-                    ? 'bg-white/10 text-white'
+                    ? 'bg-white/10 text-white shadow-[inset_0_-2px_0_#aaa8ff]'
                     : 'text-[#a9aabb] hover:bg-white/[0.06] hover:text-white'
                 }`}
                 key={item.id}

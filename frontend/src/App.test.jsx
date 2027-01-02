@@ -239,6 +239,13 @@ describe('onboarding persistence', () => {
     expect(
       await screen.findByRole('heading', { name: 'Week 1' }),
     ).toBeInTheDocument()
+    expect(screen.getAllByText('Study resources').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('YouTube search').length).toBeGreaterThan(0)
+    const videoSearchLink = screen.getAllByRole('link', {
+      name: /Search videos about/,
+    })[0]
+    expect(videoSearchLink).toHaveAttribute('target', '_blank')
+    expect(videoSearchLink).toHaveAttribute('rel', 'noreferrer')
 
     const taskButton = screen.getAllByRole('button', {
       name: /^Mark complete:/,
