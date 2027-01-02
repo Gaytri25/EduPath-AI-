@@ -54,6 +54,34 @@ function makeExplorationSkill() {
   }
 }
 
+function resourceType(resource) {
+  const title = resource.title.toLowerCase()
+  if (/interactive|sqlbolt|seeing theory|linux journey/.test(title)) {
+    return 'Interactive practice'
+  }
+  if (/figma|nielsen norman|material design|owasp|cisa|cloudflare|w3c/.test(title)) {
+    return 'Trusted guide'
+  }
+  return 'Documentation'
+}
+
+function makeStudyResources(skill, career, experience) {
+  const query = `${skill.name} ${career} ${experience} tutorial`
+  return [
+    {
+      ...skill.resource,
+      type: resourceType(skill.resource),
+      description: `Study ${skill.name}. ${skill.why}`,
+    },
+    {
+      type: 'YouTube search',
+      title: `Search videos about ${skill.name}`,
+      url: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
+      description: `Browse ${experience.toLowerCase()}-level lessons and walkthroughs for ${skill.name}. This is a search page, not a preselected video.`,
+    },
+  ]
+}
+
 export function generateWeeklyPlan(profile) {
   const answers = profile?.answers ?? profile ?? {}
   const analysis = analyzeSkillGaps(profile)
@@ -98,7 +126,7 @@ export function generateWeeklyPlan(profile) {
           title: `${statusAction} ${skill.name}`,
           description: `${approach} Focus on: ${skill.why}`,
           estimatedHours: hoursPerTask,
-          resource: skill.resource,
+          resources: makeStudyResources(skill, analysis.career, experience),
         }
       })
       const focus = [...new Set(tasks.map((task) => task.skillName))]

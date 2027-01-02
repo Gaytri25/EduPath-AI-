@@ -66,4 +66,22 @@ describe('generateWeeklyPlan', () => {
       'realistic constraints and explain your decisions',
     )
   })
+
+  it('includes curated learning resources and search-only YouTube links per task', () => {
+    const task = generateWeeklyPlan(profile).weeks[0].tasks[0]
+    const videoSearch = task.resources.find(
+      (resource) => resource.type === 'YouTube search',
+    )
+    const curatedResource = task.resources.find(
+      (resource) => resource.type !== 'YouTube search',
+    )
+
+    expect(task.resources).toHaveLength(2)
+    expect(videoSearch.url).toMatch(
+      /^https:\/\/www\.youtube\.com\/results\?search_query=/,
+    )
+    expect(videoSearch.description).toContain('not a preselected video')
+    expect(curatedResource.url).toMatch(/^https:\/\//)
+    expect(curatedResource.description).toContain(task.skillName)
+  })
 })
